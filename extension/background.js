@@ -20,25 +20,23 @@ async function analyzeJob(jobDescription, cvText, cvSkills) {
   const { deepseekApiKey } = await chrome.storage.sync.get("deepseekApiKey");
   if (!deepseekApiKey) throw new Error("DeepSeek API key not set. Open extension popup to configure.");
 
-  // Deterministic step 1: which CV skills actually appear in the JD?
-  // This is pure string matching — identical every run.
-  const matchedSkills = matchSkills(cvSkills, jobDescription);
+  // Fully deterministic skill gap — no AI involved.
+  const { matchedSkills, missingSkills } = computeSkillGap(cvSkills, jobDescription);
 
-  // Deterministic step 2: the AI only fills qualitative fields and the
-  // skills that the job requires but the CV lacks. It does NOT guess a score.
+  // The AI only fills qualitative commentary. Skills and score are computed above.
   const prompt = `You are a job fit analyzer. Compare the candidate's CV against the job description.
 
 Return a JSON object with this exact structure (no markdown, no extra text):
 {
-  "missingSkills": ["<skill required by the job but absent or weak in the CV>", ...],
   "strengths": ["<brief strength>", ...],
   "gaps": ["<brief gap>", ...],
   "summary": "<one-line overall fit assessment>"
 }
 
 Rules:
-- missingSkills: only skills explicitly asked for in the job description that the candidate does not have. Keep each skill short (1-3 words).
-- Do NOT include a match percentage — the system computes it separately.
+- strengths: 2-4 short, specific things the candidate brings to THIS job.
+- gaps: 2-4 short, specific things the candidate lacks for THIS job.
+- Do NOT include skills or a match percentage — the system computes those separately.
 - Respond with JSON only.
 
 ─── CANDIDATE CV ───
@@ -70,8 +68,6 @@ ${jobDescription}`;
   const content = data.choices?.[0]?.message?.content || "";
   const ai = extractJson(content);
 
-  const missingSkills = Array.isArray(ai.missingSkills) ? ai.missingSkills : [];
-
   // Deterministic score: how many of the job's required skills the candidate
   // has, out of (matched + missing). Same inputs → same number, every time.
   const required = matchedSkills.length + missingSkills.length;
@@ -89,39 +85,128 @@ ${jobDescription}`;
   };
 }
 
-// ── Deterministic skill matching ──────────────────────────
-// Returns CV skills found in the job description text (case-insensitive,
-// word-boundary aware so "Java" doesn't match "JavaScript").
-function matchSkills(cvSkills, jdText) {
-  const skills = Array.isArray(cvSkills) ? cvSkills : [];
-  const jd = (jdText || "").toLowerCase();
-  const seen = new Set();
-  const matched = [];
+// ── Deterministic skill gap (dictionary-based) ────────────
+// Extend this list to recognize more skills. Each entry has a canonical
+// display name and a list of aliases matched against the text.
+const SKILL_DICTIONARY = [
+  // Languages
+  { name: "Java", aliases: ["java"] },
+  { name: "Python", aliases: ["python"] },
+  { name: "JavaScript", aliases: ["javascript"] },
+  { name: "TypeScript", aliases: ["typescript"] },
+  { name: "Go", aliases: ["golang"] },
+  { name: "C++", aliases: ["c++", "cpp"] },
+  { name: "C#", aliases: ["c#", "csharp"] },
+  { name: "Ruby", aliases: ["ruby"] },
+  { name: "PHP", aliases: ["php"] },
+  { name: "Kotlin", aliases: ["kotlin"] },
+  { name: "Scala", aliases: ["scala"] },
+  { name: "Rust", aliases: ["rust"] },
+  { name: "SQL", aliases: ["sql"] },
+  // Backend
+  { name: "Spring", aliases: ["spring", "spring boot", "spring mvc", "spring security", "spring data", "spring data jpa"] },
+  { name: "Hibernate", aliases: ["hibernate"] },
+  { name: "Node.js", aliases: ["node.js", "nodejs", "node js", "node"] },
+  { name: "Microservices", aliases: ["microservices", "microservice", "micro-services"] },
+  { name: "REST", aliases: ["restful", "rest api", "rest apis"] },
+  { name: "GraphQL", aliases: ["graphql"] },
+  { name: "gRPC", aliases: ["grpc"] },
+  // Frontend
+  { name: "React", aliases: ["react", "react.js", "reactjs"] },
+  { name: "Angular", aliases: ["angular", "angularjs"] },
+  { name: "Vue", aliases: ["vue", "vue.js", "vuejs"] },
+  // Data / messaging
+  { name: "dbt", aliases: ["dbt"] },
+  { name: "Airflow", aliases: ["airflow"] },
+  { name: "Spark", aliases: ["spark", "pyspark"] },
+  { name: "Hadoop", aliases: ["hadoop"] },
+  { name: "Kafka", aliases: ["kafka"] },
+  { name: "RabbitMQ", aliases: ["rabbitmq", "rabbit mq"] },
+  { name: "PostgreSQL", aliases: ["postgresql", "postgres"] },
+  { name: "MySQL", aliases: ["mysql"] },
+  { name: "Redis", aliases: ["redis"] },
+  { name: "MongoDB", aliases: ["mongodb", "mongo"] },
+  { name: "ClickHouse", aliases: ["clickhouse"] },
+  { name: "Snowflake", aliases: ["snowflake"] },
+  { name: "BigQuery", aliases: ["bigquery", "big query"] },
+  { name: "Elasticsearch", aliases: ["elasticsearch", "elastic search"] },
+  // Cloud / DevOps
+  { name: "AWS", aliases: ["aws", "amazon web services"] },
+  { name: "Azure", aliases: ["azure"] },
+  { name: "GCP", aliases: ["gcp", "google cloud"] },
+  { name: "Docker", aliases: ["docker"] },
+  { name: "Kubernetes", aliases: ["kubernetes", "k8s"] },
+  { name: "Terraform", aliases: ["terraform"] },
+  { name: "Ansible", aliases: ["ansible"] },
+  { name: "Jenkins", aliases: ["jenkins"] },
+  { name: "GitLab CI", aliases: ["gitlab ci", "gitlab-ci"] },
+  { name: "GitHub Actions", aliases: ["github actions"] },
+  { name: "Helm", aliases: ["helm"] },
+  // Build / testing / observability
+  { name: "Gradle", aliases: ["gradle"] },
+  { name: "Maven", aliases: ["maven"] },
+  { name: "JUnit", aliases: ["junit"] },
+  { name: "Mockito", aliases: ["mockito"] },
+  { name: "PIT", aliases: ["pit", "pit testing"] },
+  { name: "Stryker", aliases: ["stryker"] },
+  { name: "Cypress", aliases: ["cypress"] },
+  { name: "Selenium", aliases: ["selenium"] },
+  { name: "Splunk", aliases: ["splunk"] },
+  { name: "ELK Stack", aliases: ["elk stack", "elk"] },
+  { name: "Prometheus", aliases: ["prometheus"] },
+  { name: "Grafana", aliases: ["grafana"] },
+  // ML / AI
+  { name: "Machine Learning", aliases: ["machine learning", "ml"] },
+  { name: "PyTorch", aliases: ["pytorch"] },
+  { name: "TensorFlow", aliases: ["tensorflow"] },
+  // Auth / security
+  { name: "OAuth", aliases: ["oauth", "oauth2", "oauth 2"] },
+  { name: "JWT", aliases: ["jwt", "json web token"] },
+  { name: "Keycloak", aliases: ["keycloak"] },
+  // General
+  { name: "Linux", aliases: ["linux"] },
+  { name: "Git", aliases: ["git"] },
+];
 
-  for (const raw of skills) {
-    const skill = String(raw).trim();
-    if (!skill) continue;
-    const key = skill.toLowerCase();
-    if (seen.has(key)) continue;
-
-    if (phraseInText(jd, key)) {
-      seen.add(key);
-      matched.push(skill);
-    }
-  }
-  return matched;
+function wordInText(text, needle) {
+  const t = (text || "").toLowerCase();
+  const n = String(needle).toLowerCase();
+  return new RegExp(`\\b${escapeRegex(n)}\\b`).test(t);
 }
 
-function phraseInText(jd, phrase) {
-  // Full phrase as a word-boundary expression, e.g. "\bspring boot\b"
-  if (new RegExp(`\\b${escapeRegex(phrase)}\\b`).test(jd)) return true;
+// Returns { matchedSkills, missingSkills } fully deterministically.
+function computeSkillGap(cvSkills, jdText) {
+  const jd = (jdText || "").toLowerCase();
+  const cvList = (Array.isArray(cvSkills) ? cvSkills : []).map((s) => String(s).trim());
 
-  // Multi-word fallback: every meaningful token appears as its own word
-  const tokens = phrase.split(/[^a-z0-9+#.]+/).filter((t) => t.length > 1);
-  if (tokens.length > 1) {
-    return tokens.every((t) => new RegExp(`\\b${escapeRegex(t)}\\b`).test(jd));
+  // Which dictionary skills appear in the JD?
+  const jdRequired = SKILL_DICTIONARY.filter((e) =>
+    e.aliases.some((a) => wordInText(jd, a))
+  );
+
+  // Which of those does the candidate cover?
+  const matched = [];
+  const missing = [];
+  for (const entry of jdRequired) {
+    const covered = cvList.some((s) => entry.aliases.some((a) => wordInText(s, a)));
+    if (covered) matched.push(entry.name);
+    else missing.push(entry.name);
   }
-  return false;
+
+  // Also catch CV skills NOT in the dictionary that literally appear in the JD
+  // (e.g. a niche skill the user added to their CV).
+  for (const s of cvList) {
+    if (!s) continue;
+    const alreadyCoveredByDict = SKILL_DICTIONARY.some((e) =>
+      e.aliases.some((a) => wordInText(s, a))
+    );
+    if (alreadyCoveredByDict) continue;
+    if (wordInText(jd, s) && !matched.some((m) => m.toLowerCase() === s.toLowerCase())) {
+      matched.push(s);
+    }
+  }
+
+  return { matchedSkills: matched, missingSkills: missing };
 }
 
 function escapeRegex(s) {
