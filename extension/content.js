@@ -533,6 +533,7 @@ Summary: ${cv.summary}`.trim();
         type: "ANALYZE_JOB",
         jobDescription: job.description,
         cvText: cvText,
+        cvSkills: CV_DATA.allSkillsFlat,
       });
 
       if (!response.success) throw new Error(response.error);
@@ -577,7 +578,8 @@ Summary: ${cv.summary}`.trim();
       <div class="jm-score-circle" style="border-color:${scoreColor};color:${scoreColor}">
         <span class="jm-score-num">${matchPercentage}%</span>
         <span class="jm-score-label">Match</span>
-      </div>`;
+      </div>
+      <div class="jm-score-breakdown">${matchedSkills.length} of ${matchedSkills.length + missingSkills.length} required skills</div>`;
 
     refs.matchedSkills.innerHTML = `
       <div class="jm-section-title jm-match">✅ Matched (${matchedSkills.length})</div>

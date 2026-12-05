@@ -137,6 +137,12 @@
   letter-spacing: 0.5px;
   margin-top: 2px;
 }
+.jm-score-breakdown {
+  text-align: center;
+  font-size: 11px;
+  color: #6b7280;
+  margin: 0 0 12px 0;
+}
 
 /* ── Section Titles ──────────────────────────────────── */
 .jm-section-title {

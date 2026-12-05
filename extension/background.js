@@ -1,7 +1,7 @@
 // Background service worker — handles API calls
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "ANALYZE_JOB") {
-    analyzeJob(message.jobDescription, message.cvText)
+    analyzeJob(message.jobDescription, message.cvText, message.cvSkills)
       .then(result => sendResponse({ success: true, data: result }))
       .catch(err => sendResponse({ success: false, error: err.message }));
     return true; // keep channel open for async
@@ -16,20 +16,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 // ── DeepSeek API ──────────────────────────────────────────
-async function analyzeJob(jobDescription, cvText) {
+async function analyzeJob(jobDescription, cvText, cvSkills) {
   const { deepseekApiKey } = await chrome.storage.sync.get("deepseekApiKey");
   if (!deepseekApiKey) throw new Error("DeepSeek API key not set. Open extension popup to configure.");
 
+  // Deterministic step 1: which CV skills actually appear in the JD?
+  // This is pure string matching — identical every run.
+  const matchedSkills = matchSkills(cvSkills, jobDescription);
+
+  // Deterministic step 2: the AI only fills qualitative fields and the
+  // skills that the job requires but the CV lacks. It does NOT guess a score.
   const prompt = `You are a job fit analyzer. Compare the candidate's CV against the job description.
+
 Return a JSON object with this exact structure (no markdown, no extra text):
 {
-  "matchPercentage": <number 0-100>,
-  "matchedSkills": ["<skill1>", "<skill2>", ...],
-  "missingSkills": ["<skill1>", "<skill2>", ...],
+  "missingSkills": ["<skill required by the job but absent or weak in the CV>", ...],
   "strengths": ["<brief strength>", ...],
   "gaps": ["<brief gap>", ...],
   "summary": "<one-line overall fit assessment>"
 }
+
+Rules:
+- missingSkills: only skills explicitly asked for in the job description that the candidate does not have. Keep each skill short (1-3 words).
+- Do NOT include a match percentage — the system computes it separately.
+- Respond with JSON only.
 
 ─── CANDIDATE CV ───
 ${cvText}
@@ -46,7 +56,7 @@ ${jobDescription}`;
     body: JSON.stringify({
       model: "deepseek-chat",
       messages: [{ role: "user", content: prompt }],
-      temperature: 0.2,
+      temperature: 0,
       max_tokens: 800
     })
   });
@@ -58,8 +68,64 @@ ${jobDescription}`;
 
   const data = await response.json();
   const content = data.choices?.[0]?.message?.content || "";
+  const ai = extractJson(content);
 
-  return extractJson(content);
+  const missingSkills = Array.isArray(ai.missingSkills) ? ai.missingSkills : [];
+
+  // Deterministic score: how many of the job's required skills the candidate
+  // has, out of (matched + missing). Same inputs → same number, every time.
+  const required = matchedSkills.length + missingSkills.length;
+  const matchPercentage = required === 0
+    ? (matchedSkills.length ? 100 : 0)
+    : Math.round((matchedSkills.length / required) * 100);
+
+  return {
+    matchPercentage,
+    matchedSkills,
+    missingSkills,
+    strengths: Array.isArray(ai.strengths) ? ai.strengths : [],
+    gaps: Array.isArray(ai.gaps) ? ai.gaps : [],
+    summary: ai.summary || "",
+  };
+}
+
+// ── Deterministic skill matching ──────────────────────────
+// Returns CV skills found in the job description text (case-insensitive,
+// word-boundary aware so "Java" doesn't match "JavaScript").
+function matchSkills(cvSkills, jdText) {
+  const skills = Array.isArray(cvSkills) ? cvSkills : [];
+  const jd = (jdText || "").toLowerCase();
+  const seen = new Set();
+  const matched = [];
+
+  for (const raw of skills) {
+    const skill = String(raw).trim();
+    if (!skill) continue;
+    const key = skill.toLowerCase();
+    if (seen.has(key)) continue;
+
+    if (phraseInText(jd, key)) {
+      seen.add(key);
+      matched.push(skill);
+    }
+  }
+  return matched;
+}
+
+function phraseInText(jd, phrase) {
+  // Full phrase as a word-boundary expression, e.g. "\bspring boot\b"
+  if (new RegExp(`\\b${escapeRegex(phrase)}\\b`).test(jd)) return true;
+
+  // Multi-word fallback: every meaningful token appears as its own word
+  const tokens = phrase.split(/[^a-z0-9+#.]+/).filter((t) => t.length > 1);
+  if (tokens.length > 1) {
+    return tokens.every((t) => new RegExp(`\\b${escapeRegex(t)}\\b`).test(jd));
+  }
+  return false;
+}
+
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 // ── Robust JSON extraction from AI output ─────────────────
