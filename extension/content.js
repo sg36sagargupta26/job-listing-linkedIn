@@ -341,6 +341,16 @@ Summary: ${cv.summary}`.trim();
         isAnalyzing = false;
         isSaving = false;
 
+        // Immediately switch the panel to a loading state so the previous
+        // job's results never linger on screen.
+        const root = document.getElementById("jm-overlay-root");
+        if (root && root._refs) {
+          root._refs.panel.style.display = "block";
+          root._refs.floatingBtn.style.display = "none";
+          showView(root._refs, "loading");
+          root._refs.loadingText.textContent = "Analyzing with DeepSeek...";
+        }
+
         // Capture the current modal text so we can detect when the NEW job
         // description actually loads (Instahyre reuses one modal for all cards).
         const oldJd = document.querySelector("#job-description, #job-description .entries");
@@ -353,12 +363,6 @@ Summary: ${cv.summary}`.trim();
         // Wait for the modal + full job description to render (and actually change)
         const desc = await waitForInstaDescription(6000, oldText);
 
-        // Show the panel & run analysis
-        const root = document.getElementById("jm-overlay-root");
-        if (root && root._refs) {
-          root._refs.panel.style.display = "block";
-          root._refs.floatingBtn.style.display = "none";
-        }
         if (!desc) {
           // Even without modal, try analyzing from card data
           console.log("[JobMatcher] Instahyre modal didn't load a JD; using card data");
@@ -666,26 +670,9 @@ Summary: ${cv.summary}`.trim();
 
       btn.textContent = "✅ Saved!";
       setTimeout(() => {
-        // Close panel
-        refs.panel.style.display = "none";
         btn.textContent = "📊 Save to Sheet";
         btn.disabled = false;
-
-        if (getSite() === "instahyre") {
-          // Instahyre is a single SPA: also close the job modal and reset
-          // state so the next click starts completely fresh.
-          const closeModal = document.querySelector(".application-modal-close, .back-button-modal-close, [ng-click*='closeApplyModal']");
-          if (closeModal) closeModal.click();
-          activeInstaCard = null;
-          analysisResult = null;
-          isAnalyzing = false;
-          isSaving = false;
-          refs.floatingBtn.style.display = "none";
-        } else {
-          // LinkedIn/Naukri: show the floating button again
-          refs.floatingBtn.style.display = "flex";
-        }
-      }, 1000);
+      }, 1500);
     } catch (err) {
       btn.textContent = "❌ Failed — Retry";
       btn.disabled = false;
