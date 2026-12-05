@@ -301,7 +301,11 @@ async function saveToSheet(jobData) {
   console.log("[JobMatcher] Saving to sheet:", sheetsWebAppUrl.substring(0, 50) + "...");
 
   try {
-    const response = await postToSheet(sheetsWebAppUrl, JSON.stringify(jobData));
+    const response = await fetch(sheetsWebAppUrl, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(jobData)
+    });
 
     console.log("[JobMatcher] Sheet response status:", response.status);
 
@@ -312,37 +316,14 @@ async function saveToSheet(jobData) {
       throw new Error(`Sheet error: ${response.status} — ${text}`);
     }
 
-    let data;
+    // Try JSON parse, fallback to text
     try {
-      data = JSON.parse(text);
+      return JSON.parse(text);
     } catch {
-      data = null;
+      return { success: true, raw: text };
     }
-
-    // Apps Script returns HTTP 200 even for app-level errors, with a
-    // JSON body like { success: false, error: "..." }. Surface those.
-    if (data && data.success === false) {
-      throw new Error(data.error || "Google Sheet rejected the request");
-    }
-
-    return data || { success: true, raw: text };
   } catch (err) {
     console.error("[JobMatcher] Sheet save failed:", err);
     throw err;
   }
-}
-
-// Google Apps Script's /exec endpoint returns a 302 redirect to
-// script.googleusercontent.com. fetch() follows the redirect but converts
-// the POST into a GET, dropping the body — so doPost never runs.
-// Workaround: resolve the final URL with a GET, then POST to it directly.
-async function postToSheet(url, body) {
-  const resolve = await fetch(url, { method: "GET", redirect: "follow" });
-  const finalUrl = resolve.url;
-
-  return fetch(finalUrl, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body
-  });
 }
