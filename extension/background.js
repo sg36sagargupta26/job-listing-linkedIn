@@ -21,7 +21,9 @@ async function analyzeJob(jobDescription, cvText, cvSkills) {
   if (!deepseekApiKey) throw new Error("DeepSeek API key not set. Open extension popup to configure.");
 
   // Fully deterministic skill gap — no AI involved.
-  const { matchedSkills, missingSkills } = computeSkillGap(cvSkills, jobDescription);
+  const dictionary = await getActiveDictionary();
+  const { matchedSkills, missingSkills } = computeSkillGap(cvSkills, jobDescription, dictionary);
+  await recordDiscovery(jobDescription, cvSkills, dictionary);
 
   // The AI only fills qualitative commentary. Skills and score are computed above.
   const prompt = `You are a job fit analyzer. Compare the candidate's CV against the job description.
@@ -175,12 +177,13 @@ function wordInText(text, needle) {
 }
 
 // Returns { matchedSkills, missingSkills } fully deterministically.
-function computeSkillGap(cvSkills, jdText) {
+function computeSkillGap(cvSkills, jdText, dictionary) {
   const jd = (jdText || "").toLowerCase();
   const cvList = (Array.isArray(cvSkills) ? cvSkills : []).map((s) => String(s).trim());
+  const dict = Array.isArray(dictionary) ? dictionary : SKILL_DICTIONARY;
 
   // Which dictionary skills appear in the JD?
-  const jdRequired = SKILL_DICTIONARY.filter((e) =>
+  const jdRequired = dict.filter((e) =>
     e.aliases.some((a) => wordInText(jd, a))
   );
 
@@ -197,7 +200,7 @@ function computeSkillGap(cvSkills, jdText) {
   // (e.g. a niche skill the user added to their CV).
   for (const s of cvList) {
     if (!s) continue;
-    const alreadyCoveredByDict = SKILL_DICTIONARY.some((e) =>
+    const alreadyCoveredByDict = dict.some((e) =>
       e.aliases.some((a) => wordInText(s, a))
     );
     if (alreadyCoveredByDict) continue;
@@ -207,6 +210,149 @@ function computeSkillGap(cvSkills, jdText) {
   }
 
   return { matchedSkills: matched, missingSkills: missing };
+}
+
+// ── Automatic skill discovery (self-learning dictionary) ──
+// Watches for skills that keep appearing in JDs but aren't yet in the
+// dictionary. Once a candidate is seen in N distinct jobs, it's promoted
+// into the active dictionary so future analyses pick it up automatically.
+const DISCOVERY_KEY = "skillDiscovery";
+const PROMOTE_THRESHOLD = 3;
+
+const DISCOVERY_STOP_ACRONYMS = new Set([
+  "THE", "AND", "FOR", "YOU", "ARE", "NOT", "ALL", "ANY", "ONE", "TWO",
+  "OUR", "YOUR", "THIS", "THAT", "WITH", "WILL", "HAVE", "FROM", "MORE",
+  "JOB", "ROLE", "TEAM", "DAY", "PLUS", "MUST", "GET", "NEW", "END", "USA",
+  "UK", "IN", "ON", "AT", "TO", "IS", "BE", "AS", "IT", "DO", "WE", "CAN",
+  "MAY", "SHOULD", "WOULD", "COULD", "THAN", "THEN", "THEM", "THEY", "WHEN",
+  "WHAT", "WHICH", "WHO", "HOW", "WHY", "VERY", "JUST", "ALSO", "ONLY",
+  "EVER", "EACH", "MOST", "SOME", "SUCH", "OVER", "INTO", "OUT", "OFF",
+  "UP", "DOWN", "PER", "VIA", "LTD", "INC", "LLC", "PVT", "PTO", "WFO",
+  "WFH", "FULL", "PART", "TIME", "YEAR", "YEARS",
+]);
+
+// Common non-skill proper nouns (locations, etc.) that would otherwise be
+// mistaken for skills during discovery.
+const DISCOVERY_STOP_WORDS = new Set([
+  "bangalore", "bengaluru", "mumbai", "hyderabad", "pune", "delhi",
+  "gurgaon", "gurugram", "noida", "chennai", "kolkata", "remote",
+  "india", "united", "states", "monday", "tuesday", "wednesday",
+  "thursday", "friday", "saturday", "sunday", "january", "february",
+  "march", "april", "june", "july", "august", "september", "october",
+  "november", "december",
+]);
+
+function buildKnownSet(dictionary) {
+  const s = new Set();
+  for (const e of dictionary) {
+    if (e.name) s.add(e.name.toLowerCase());
+    for (const a of e.aliases || []) s.add(a.toLowerCase());
+  }
+  return s;
+}
+
+function hashString(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = (h << 5) - h + str.charCodeAt(i);
+    h |= 0;
+  }
+  return String(h);
+}
+
+// Extract candidate skills from a JD: PascalCase/camelCase tokens, all-caps
+// acronyms, and mid-sentence Capitalized words (e.g. "Datadog", "Salesforce").
+// Ignores dictionary and CV skills.
+function extractCandidateSkills(jdText, knownSet, cvSet) {
+  const candidates = new Set();
+
+  // PascalCase / camelCase: TypeScript, GraphQL, FastAPI, PostgreSQL, PowerBI
+  for (const m of (jdText.match(/\b[A-Z][a-z]+(?:[A-Z][a-zA-Z]*)+\b/g) || [])) {
+    candidates.add(m);
+  }
+  // Mixed-case like gRPC, iOS, NodeJS
+  for (const m of (jdText.match(/\b[a-z]+[A-Z][A-Za-z]*\b/g) || [])) {
+    candidates.add(m);
+  }
+  // All-caps acronyms: AWS, GCP, REST
+  for (const m of (jdText.match(/\b[A-Z]{2,6}\b/g) || [])) {
+    if (!DISCOVERY_STOP_ACRONYMS.has(m)) candidates.add(m);
+  }
+  // Single capitalized words that appear mid-sentence (not after a period).
+  // Sentence-initial words are usually English prose, not skills.
+  const capRe = /\b[A-Z][a-z]{2,}\b/g;
+  let m;
+  while ((m = capRe.exec(jdText)) !== null) {
+    const before = jdText.slice(Math.max(0, m.index - 1), m.index);
+    if (m.index === 0) continue; // first word of text
+    if (/[.!?]\s*$/.test(jdText.slice(0, m.index))) continue; // sentence start
+    candidates.add(m[0]);
+  }
+
+  const out = [];
+  for (const c of candidates) {
+    const key = c.toLowerCase();
+    if (knownSet.has(key) || cvSet.has(key)) continue;
+    if (DISCOVERY_STOP_WORDS.has(key)) continue;
+    if (key.length < 2) continue;
+    out.push(c);
+  }
+  return out;
+}
+
+async function getActiveDictionary() {
+  const { [DISCOVERY_KEY]: discovery } = await chrome.storage.local.get(DISCOVERY_KEY);
+  const extra = [];
+  if (discovery) {
+    for (const entry of Object.values(discovery)) {
+      if (entry && entry.count >= PROMOTE_THRESHOLD) {
+        extra.push({ name: entry.name, aliases: entry.aliases || [entry.name.toLowerCase()] });
+      }
+    }
+  }
+  return extra.length ? SKILL_DICTIONARY.concat(extra) : SKILL_DICTIONARY;
+}
+
+async function recordDiscovery(jdText, cvSkills, dictionary) {
+  try {
+    const knownSet = buildKnownSet(dictionary);
+    const cvSet = new Set((Array.isArray(cvSkills) ? cvSkills : []).map((s) => String(s).toLowerCase()));
+    const candidates = extractCandidateSkills(jdText, knownSet, cvSet);
+    if (!candidates.length) return;
+
+    const { [DISCOVERY_KEY]: existing } = await chrome.storage.local.get(DISCOVERY_KEY);
+    const discovery = existing || {};
+    const jdHash = hashString((jdText || "").toLowerCase().replace(/\s+/g, " "));
+
+    for (const name of candidates) {
+      const key = name.toLowerCase();
+      let entry = discovery[key];
+      if (!entry) {
+        entry = discovery[key] = { name, aliases: [key], count: 0, jdHashes: [] };
+      }
+      if (!entry.jdHashes.includes(jdHash)) {
+        entry.jdHashes.push(jdHash);
+        entry.count = entry.jdHashes.length;
+        entry.lastSeen = Date.now();
+        if (entry.count === PROMOTE_THRESHOLD) {
+          console.log(`[JobMatcher] ⭐ Promoted new skill to dictionary: ${name} (seen in ${PROMOTE_THRESHOLD} distinct jobs)`);
+        } else {
+          console.log(`[JobMatcher] 🔎 New skill candidate: ${name} (${entry.count}/${PROMOTE_THRESHOLD})`);
+        }
+      }
+    }
+
+    // Cap stored entries to keep storage tidy (drop least-recently-seen first)
+    const keys = Object.keys(discovery);
+    if (keys.length > 300) {
+      keys.sort((a, b) => (discovery[a].lastSeen || 0) - (discovery[b].lastSeen || 0));
+      for (const k of keys.slice(0, keys.length - 300)) delete discovery[k];
+    }
+
+    await chrome.storage.local.set({ [DISCOVERY_KEY]: discovery });
+  } catch (err) {
+    console.warn("[JobMatcher] Skill discovery failed:", err.message);
+  }
 }
 
 function escapeRegex(s) {
