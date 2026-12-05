@@ -26,11 +26,31 @@ async function analyzeJob(jobDescription, cvText, cvSkills) {
   // Fully deterministic skill gap — no AI involved.
   const { matchedSkills, missingSkills } = computeSkillGap(cvSkills, jobDescription);
 
-  // The AI only fills qualitative commentary. Skills and score are computed above.
+  // The AI scores qualitative dimensions (with a fixed rubric) and fills
+  // commentary. Skill lists stay deterministic; the final score is a
+  // weighted combination computed here (not guessed by the AI).
   const prompt = `You are a job fit analyzer. Compare the candidate's CV against the job description.
+
+Score THREE dimensions, each an integer 0-100:
+
+1. skillsScore — how well the candidate's skills cover the job's requirements.
+   - Weight CORE/required skills far more than nice-to-haves.
+   - Missing a core skill (e.g. the primary language) lowers this a lot; missing a nice-to-have lowers it only a little.
+   - Depth matters: many years in a required skill = strongly covered; brief exposure = weak.
+
+2. experienceScore — how closely the candidate's work experience matches the role.
+   - Consider years of experience, project scale, domain, and the specific responsibilities.
+   - Deep, directly-relevant experience = high; thin or unrelated experience = low.
+
+3. seniorityScore — does the candidate's level match the role's level?
+   - The candidate is currently a Tech Lead.
+   - Exact level match = high; one step off (senior vs lead) = moderate; large mismatch (lead candidate for an entry-level role, or entry-level candidate for a lead role) = low.
 
 Return a JSON object with this exact structure (no markdown, no extra text):
 {
+  "skillsScore": <integer 0-100>,
+  "experienceScore": <integer 0-100>,
+  "seniorityScore": <integer 0-100>,
   "strengths": ["<brief strength>", ...],
   "gaps": ["<brief gap>", ...],
   "summary": "<one-line overall fit assessment>"
@@ -39,7 +59,6 @@ Return a JSON object with this exact structure (no markdown, no extra text):
 Rules:
 - strengths: 2-4 short, specific things the candidate brings to THIS job.
 - gaps: 2-4 short, specific things the candidate lacks for THIS job.
-- Do NOT include skills or a match percentage — the system computes those separately.
 - Respond with JSON only.
 
 ─── CANDIDATE CV ───
@@ -71,15 +90,31 @@ ${jobDescription}`;
   const content = data.choices?.[0]?.message?.content || "";
   const ai = extractJson(content);
 
-  // Deterministic score: how many of the job's required skills the candidate
-  // has, out of (matched + missing). Same inputs → same number, every time.
+  // Deterministic skill coverage (all skills weighted equally — used only as
+  // a fallback if the AI returns a bad number for skillsScore).
   const required = matchedSkills.length + missingSkills.length;
-  const matchPercentage = required === 0
-    ? (matchedSkills.length ? 100 : 0)
-    : Math.round((matchedSkills.length / required) * 100);
+  const skillCoverage = required === 0 ? 100 : Math.round((matchedSkills.length / required) * 100);
+
+  // Clamp AI sub-scores to 0-100 integers, with sensible fallbacks.
+  const clamp = (v, fallback) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(100, Math.round(n)));
+  };
+  const skillsScore = clamp(ai.skillsScore, skillCoverage);
+  const experienceScore = clamp(ai.experienceScore, 70);
+  const seniorityScore = clamp(ai.seniorityScore, 70);
+
+  // Fixed weights — same inputs → same score, every time.
+  const matchPercentage = Math.round(
+    skillsScore * 0.45 + experienceScore * 0.35 + seniorityScore * 0.20
+  );
 
   return {
     matchPercentage,
+    skillsScore,
+    experienceScore,
+    seniorityScore,
     matchedSkills,
     missingSkills,
     strengths: Array.isArray(ai.strengths) ? ai.strengths : [],

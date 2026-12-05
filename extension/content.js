@@ -571,7 +571,7 @@ Summary: ${cv.summary}`.trim();
 
   // ── Render ───────────────────────────────────────────
   function renderResults(refs, result, emails) {
-    const { matchPercentage, matchedSkills, missingSkills, strengths, gaps, summary } = result;
+    const { matchPercentage, matchedSkills, missingSkills, strengths, gaps, summary, skillsScore, experienceScore, seniorityScore } = result;
     const scoreColor = matchPercentage >= 80 ? "#16a34a" : matchPercentage >= 60 ? "#ca8a04" : "#dc2626";
 
     refs.score.innerHTML = `
@@ -579,7 +579,12 @@ Summary: ${cv.summary}`.trim();
         <span class="jm-score-num">${matchPercentage}%</span>
         <span class="jm-score-label">Match</span>
       </div>
-      <div class="jm-score-breakdown">${matchedSkills.length} of ${matchedSkills.length + missingSkills.length} required skills</div>`;
+      <div class="jm-score-breakdown">${matchedSkills.length} of ${matchedSkills.length + missingSkills.length} required skills</div>
+      <div class="jm-subscore-row">
+        <div class="jm-subscore"><span class="jm-subscore-label">Skills</span><span class="jm-subscore-val">${skillsScore}%</span></div>
+        <div class="jm-subscore"><span class="jm-subscore-label">Experience</span><span class="jm-subscore-val">${experienceScore}%</span></div>
+        <div class="jm-subscore"><span class="jm-subscore-label">Seniority</span><span class="jm-subscore-val">${seniorityScore}%</span></div>
+      </div>`;
 
     refs.matchedSkills.innerHTML = `
       <div class="jm-section-title jm-match">✅ Matched (${matchedSkills.length})</div>
