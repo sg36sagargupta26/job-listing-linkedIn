@@ -31,7 +31,7 @@ async function analyzeJob(jobDescription, cvText, cvSkills) {
   // weighted combination computed here (not guessed by the AI).
   const prompt = `You are a job fit analyzer. Compare the candidate's CV against the job description.
 
-Score THREE dimensions, each an integer 0-100:
+Score FOUR dimensions, each an integer 0-100:
 
 1. skillsScore — how well the candidate's skills cover the job's requirements.
    - Weight CORE/required skills far more than nice-to-haves.
@@ -39,18 +39,23 @@ Score THREE dimensions, each an integer 0-100:
    - Depth matters: many years in a required skill = strongly covered; brief exposure = weak.
 
 2. experienceScore — how closely the candidate's work experience matches the role.
-   - Consider years of experience, project scale, domain, and the specific responsibilities.
-   - Deep, directly-relevant experience = high; thin or unrelated experience = low.
+   - Consider years of experience, project scale, domain, the specific responsibilities, and seniority/level fit (e.g. a Tech Lead candidate for a junior or staff role).
+   - Deep, directly-relevant experience at the right level = high; thin, unrelated, or mismatched-level experience = low.
 
-3. seniorityScore — does the candidate's level match the role's level?
-   - The candidate is currently a Tech Lead.
-   - Exact level match = high; one step off (senior vs lead) = moderate; large mismatch (lead candidate for an entry-level role, or entry-level candidate for a lead role) = low.
+3. domainScore — how well the candidate's industry/domain background matches the job.
+   - The candidate's background is banking (Barclays) and government data platforms (Punjab welfare schemes).
+   - Same or adjacent domain (fintech, govtech, data platforms) = high; unrelated domain (e.g. e-commerce, gaming) = low.
+
+4. scopeScore — how well the candidate's scale/impact matches the role.
+   - The candidate has worked on large-scale systems (6.6 crore records, 2.8 crore deduped identities, 2FA for a major bank).
+   - A role needing large-scale/high-throughput work = high; a small internal tool = lower (overqualified) but still moderate.
 
 Return a JSON object with this exact structure (no markdown, no extra text):
 {
   "skillsScore": <integer 0-100>,
   "experienceScore": <integer 0-100>,
-  "seniorityScore": <integer 0-100>,
+  "domainScore": <integer 0-100>,
+  "scopeScore": <integer 0-100>,
   "strengths": ["<brief strength>", ...],
   "gaps": ["<brief gap>", ...],
   "summary": "<one-line overall fit assessment>"
@@ -103,18 +108,16 @@ ${jobDescription}`;
   };
   const skillsScore = clamp(ai.skillsScore, skillCoverage);
   const experienceScore = clamp(ai.experienceScore, 70);
-  const seniorityScore = clamp(ai.seniorityScore, 70);
+  const domainScore = clamp(ai.domainScore, 70);
+  const scopeScore = clamp(ai.scopeScore, 70);
 
   // Fixed weights — same inputs → same score, every time.
   const matchPercentage = Math.round(
-    skillsScore * 0.45 + experienceScore * 0.35 + seniorityScore * 0.20
+    skillsScore * 0.40 + experienceScore * 0.30 + domainScore * 0.15 + scopeScore * 0.15
   );
 
   return {
     matchPercentage,
-    skillsScore,
-    experienceScore,
-    seniorityScore,
     matchedSkills,
     missingSkills,
     strengths: Array.isArray(ai.strengths) ? ai.strengths : [],

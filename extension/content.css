@@ -143,33 +143,6 @@
   color: #6b7280;
   margin: 0 0 8px 0;
 }
-.jm-subscore-row {
-  display: flex;
-  gap: 8px;
-  margin: 0 0 12px 0;
-}
-.jm-subscore {
-  flex: 1;
-  background: #f3f4f6;
-  border-radius: 8px;
-  padding: 6px 4px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.jm-subscore-label {
-  font-size: 10px;
-  font-weight: 600;
-  color: #6b7280;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-}
-.jm-subscore-val {
-  font-size: 14px;
-  font-weight: 700;
-  color: #1f2937;
-}
 
 /* ── Section Titles ──────────────────────────────────── */
 .jm-section-title {
