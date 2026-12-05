@@ -526,6 +526,18 @@ Summary: ${cv.summary}`.trim();
     console.log(`[JobMatcher] Overlay injected on ${site}:`, window.location.href);
   }
 
+  // ── Safe messaging ─────────────────────────────────
+  // After the extension is reloaded/updated, an already-injected content
+  // script loses access to chrome.runtime (its context is invalidated),
+  // which throws "Cannot read properties of undefined (reading 'sendMessage')".
+  // Guard against that with a clear message instead of a cryptic error.
+  function sendMessage(message) {
+    if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.id) {
+      throw new Error("Extension context is stale. Please reload the page and try again.");
+    }
+    return chrome.runtime.sendMessage(message);
+  }
+
   // ── Analysis ─────────────────────────────────────────
   async function runAnalysis() {
     const root = document.getElementById("jm-overlay-root");
@@ -546,7 +558,7 @@ Summary: ${cv.summary}`.trim();
       refs.loadingText.textContent = "Analyzing with DeepSeek AI...";
       const cvText = buildCvText();
 
-      const response = await chrome.runtime.sendMessage({
+      const response = await sendMessage({
         type: "ANALYZE_JOB",
         jobDescription: job.description,
         cvText: cvText,
@@ -661,7 +673,7 @@ Summary: ${cv.summary}`.trim();
         actionEmail: extractEmails(job.description).join(", "),
       };
 
-      const response = await chrome.runtime.sendMessage({
+      const response = await sendMessage({
         type: "SAVE_TO_SHEET",
         jobData: payload,
       });
