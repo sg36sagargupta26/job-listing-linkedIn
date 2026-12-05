@@ -682,9 +682,12 @@ Summary: ${cv.summary}`.trim();
 
       btn.textContent = "✅ Saved!";
       setTimeout(() => {
+        // Minimize the popup after a successful save
+        refs.panel.style.display = "none";
+        refs.floatingBtn.style.display = "flex";
         btn.textContent = "📊 Save to Sheet";
         btn.disabled = false;
-      }, 1500);
+      }, 800);
     } catch (err) {
       console.error("[JobMatcher] Save failed:", err.message);
       btn.textContent = "❌ Failed — Retry";
