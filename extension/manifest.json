@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "LinkedIn Job Matcher",
+  "name": "Job Matcher",
   "version": "1.0.0",
-  "description": "AI-powered CV matching for LinkedIn job postings. Save matches to Google Sheets.",
+  "description": "AI-powered CV matching for LinkedIn, Naukri and Instahyre job postings. Save matches to Google Sheets.",
   "permissions": ["storage"],
   "host_permissions": [
     "https://api.deepseek.com/*",
@@ -15,7 +15,8 @@
         "https://www.linkedin.com/jobs/collections/*",
         "https://www.linkedin.com/jobs/search/*",
         "https://www.linkedin.com/jobs/search-results/*",
-        "https://www.naukri.com/*"
+        "https://www.naukri.com/*",
+        "https://www.instahyre.com/*"
       ],
       "js": ["cv-data.js", "content.js"],
       "css": ["content.css"]

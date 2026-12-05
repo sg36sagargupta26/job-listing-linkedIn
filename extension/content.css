@@ -253,6 +253,26 @@
   margin: 0 0 8px 0;
 }
 
+/* ── Instahyre per-card Analyze button ─────────────── */
+.jm-analyze-card-btn {
+  display: inline-block;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 8px;
+  transition: opacity 0.2s, transform 0.2s;
+  white-space: nowrap;
+}
+.jm-analyze-card-btn:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
 /* ── Loading Text ────────────────────────────────────── */
 #jm-loading-text {
   text-align: center;

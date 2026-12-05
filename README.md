@@ -1,14 +1,22 @@
-# 🎯 LinkedIn Job Matcher — Chrome Extension
+# 🎯 Job Matcher — Chrome Extension
 
-AI-powered CV matching for LinkedIn job postings. Compares job descriptions against your CV using DeepSeek V3 and saves matches to Google Sheets.
+AI-powered CV matching for job postings. Compares job descriptions against your CV using DeepSeek and saves matches to Google Sheets. Works on LinkedIn, Naukri, and Instahyre.
 
 ## What It Does
 
-1. Browse LinkedIn jobs normally
-2. Extension **auto-detects** job pages and shows a floating button
+1. Browse jobs normally on LinkedIn / Naukri / Instahyre
+2. Extension **auto-detects** job pages and shows a floating button (LinkedIn/Naukri) or per-card **"Analyze Match"** buttons (Instahyre)
 3. Click **"Analyze Match"** → DeepSeek AI compares the JD to your CV
 4. See **match %, matched skills, missing skills, strengths, gaps**
 5. Click **"Save to Sheet"** → pushes to your Google Sheets
+
+## Supported Sites
+
+| Site | How it works |
+|------|-------------|
+| LinkedIn | Floating button on job pages (`/jobs/view/*`) |
+| Naukri | Floating button on job pages |
+| Instahyre | "🎯 Analyze Match" button on each job card in the Opportunities list — auto-opens the job modal to read the full description |
 
 ## Setup (5 minutes)
 

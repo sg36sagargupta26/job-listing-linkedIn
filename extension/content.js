@@ -8,11 +8,13 @@
   let analysisResult = null;
   let isAnalyzing = false;
   let isSaving = false;
+  let activeInstaCard = null; // the Instahyre job card being analyzed
 
   // ── Site Detection ─────────────────────────────────
   function getSite() {
     if (window.location.hostname.includes("linkedin.com")) return "linkedin";
     if (window.location.hostname.includes("naukri.com")) return "naukri";
+    if (window.location.hostname.includes("instahyre.com")) return "instahyre";
     return "unknown";
   }
 
@@ -29,6 +31,10 @@
     };
 
     let title, company, location, postedDate, description;
+
+    if (site === "instahyre") {
+      return extractInstahyreJobDetails(activeInstaCard);
+    }
 
     if (site === "naukri") {
       // ── Naukri selectors ────────────────────────────
@@ -183,6 +189,103 @@
       .trim();
   }
 
+  // ── Instahyre Extraction ───────────────────────────
+  // Instahyre shows a LIST of job cards. The full description only appears
+  // in a modal after clicking a card. We analyze one card at a time.
+  function extractInstahyreJobDetails(cardEl) {
+    const card = cardEl && document.contains(cardEl) ? cardEl : null;
+
+    // Try the open modal first (richest data: full JD + recruiter)
+    const modal = document.querySelector(".application-modal-block, .application-modal");
+    const modalVisible = !!modal && modal.offsetParent !== null;
+
+    let title = "", company = "", location = "", postedDate = "", description = "";
+    let cardTitleText = "";
+    const skills = [];
+
+    if (modalVisible) {
+      const findModal = (selectors) => {
+        for (const sel of selectors) {
+          const el = modal.querySelector(sel);
+          if (el && el.textContent.trim()) return el.textContent.trim();
+        }
+        return "";
+      };
+
+      title = findModal([".profile-heading h1", ".profile-info h1"]);
+      company = findModal([".profile-heading .company-name", ".profile-info .company-name", ".profile-heading h2"]);
+
+      const locEl = modal.querySelector(".job-locations");
+      if (locEl) {
+        const locText = locEl.textContent.trim().replace(/\s+/g, " ");
+        // location text looks like "Bangalore 6-10 Years" — strip the experience part
+        location = locText.replace(/\d+[-+]\d+\s*Years?/i, "").trim();
+      }
+
+      description = findModal([
+        "#job-description",
+        "#job-description .entries",
+        ".profile-block",
+        ".job-desc-subheading",
+      ]);
+    }
+
+    // Fallback / supplement from the card itself
+    if (card) {
+      const cardTitle = card.querySelector(".employer-job-name");
+      const titleAttr = cardTitle?.getAttribute("title") || "";
+      const h2 = card.querySelector(".company-name");
+      cardTitleText = (titleAttr || h2?.textContent || "").trim();
+
+      // Card title format: "CompanyName - Job Title"
+      if (!title) {
+        const dash = cardTitleText.indexOf(" - ");
+        title = dash > -1 ? cardTitleText.slice(dash + 3).trim() : cardTitleText;
+      }
+      if (!company) {
+        const dash = cardTitleText.indexOf(" - ");
+        company = dash > -1 ? cardTitleText.slice(0, dash).trim() : cardTitleText;
+      }
+
+      if (!location) {
+        const locEl = card.querySelector(".employer-chips-location");
+        if (locEl) location = locEl.textContent.trim().replace(/\s+/g, " ");
+      }
+
+      // Keywords/skills shown as tags on the card
+      card.querySelectorAll(".job-skills li").forEach((li) => {
+        const s = li.textContent.trim();
+        if (s && !skills.includes(s)) skills.push(s);
+      });
+
+      // Company note is the only "description-like" text on the card itself
+      if (!description) {
+        const noteEl = card.querySelector(".employer-notes");
+        if (noteEl) description = noteEl.textContent.trim();
+      }
+    }
+
+    description = cleanDescription(description);
+
+    // If we only have the card (no modal JD), combine note + skills so the
+    // AI still has something meaningful to match against.
+    if (!modalVisible && skills.length) {
+      const skillText = "Required skills: " + skills.join(", ");
+      description = description ? description + " " + skillText : skillText;
+    }
+
+    return {
+      title: title || (cardTitleText || "(untitled)"),
+      company: company || "(unknown)",
+      location: location || "(unknown)",
+      postedDate: postedDate || "",
+      description: description || "",
+      url: window.location.href,
+      site: "instahyre",
+      scrapedAt: new Date().toISOString(),
+    };
+  }
+
   // ── CV Text ─────────────────────────────────────────
   function buildCvText() {
     const cv = CV_DATA;
@@ -196,7 +299,7 @@
       .join("\n\n");
 
     const eduText = typeof cv.education === "object"
-      ? `${cv.education.degree}, ${cv.education.institute} (${cv.education.duration}, CGPA: ${cv.education.cgpa})`
+      ? `${cv.education.degree}, ${cv.education.institute} (${cv.education.duration}${cv.education.cgpa ? `, CGPA: ${cv.education.cgpa}` : ""})`
       : cv.education;
 
     const projectsText = cv.projects
@@ -215,6 +318,65 @@ Experience:
 ${expText}${projectsText}
 
 Summary: ${cv.summary}`.trim();
+  }
+
+  // ── Instahyre per-card buttons ─────────────────────
+  function injectInstahyreButtons() {
+    if (getSite() !== "instahyre") return;
+
+    document.querySelectorAll(".employer-row").forEach((card) => {
+      if (card.querySelector(".jm-analyze-card-btn")) return;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "jm-analyze-card-btn";
+      btn.textContent = "🎯 Analyze Match";
+      btn.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        activeInstaCard = card;
+
+        // Open the job modal (click the "View job" anchor/button)
+        const viewBtn = card.querySelector(".btn-interested, a#employer-profile-opportunity");
+        if (viewBtn) viewBtn.click();
+
+        // Wait for the modal + full job description to render
+        const desc = await waitForInstaDescription(6000);
+
+        // Show the panel & run analysis
+        const root = document.getElementById("jm-overlay-root");
+        if (root && root._refs) {
+          root._refs.panel.style.display = "block";
+          root._refs.floatingBtn.style.display = "none";
+        }
+        if (!desc) {
+          // Even without modal, try analyzing from card data
+          console.log("[JobMatcher] Instahyre modal didn't load a JD; using card data");
+        }
+        await runAnalysis();
+      });
+
+      // Insert into the action-links area (or card if absent)
+      const host = card.querySelector(".action-links") || card.querySelector(".job-info-box") || card;
+      host.appendChild(btn);
+    });
+  }
+
+  function waitForInstaDescription(timeoutMs) {
+    return new Promise((resolve) => {
+      const start = Date.now();
+      const timer = setInterval(() => {
+        const jd = document.querySelector("#job-description, #job-description .entries");
+        const text = jd ? jd.textContent.trim() : "";
+        if (text.length > 100) {
+          clearInterval(timer);
+          resolve(text);
+        } else if (Date.now() - start > timeoutMs) {
+          clearInterval(timer);
+          resolve("");
+        }
+      }, 250);
+    });
   }
 
   // ── UI ───────────────────────────────────────────────
@@ -335,9 +497,14 @@ Summary: ${cv.summary}`.trim();
 
     // Set site-aware title
     const site = getSite();
-    const siteLabel = site === "naukri" ? "Naukri" : "LinkedIn";
+    const siteLabel = site === "naukri" ? "Naukri" : site === "instahyre" ? "Instahyre" : "LinkedIn";
     const titleEl = root.querySelector("#jm-panel-title");
     if (titleEl) titleEl.textContent = `🎯 Job Matcher — ${siteLabel}`;
+
+    // On Instahyre, also inject per-card Analyze buttons
+    if (site === "instahyre") {
+      injectInstahyreButtons();
+    }
 
     console.log(`[JobMatcher] Overlay injected on ${site}:`, window.location.href);
   }
@@ -520,6 +687,10 @@ Summary: ${cv.summary}`.trim();
   // ── SPA navigation detection (LinkedIn doesn't reload) ──
   // Monitor URL changes every second
   setInterval(() => {
+    // Instahyre renders cards via Angular without URL changes — keep buttons fresh
+    if (getSite() === "instahyre") {
+      injectInstahyreButtons();
+    }
     if (window.location.href !== lastUrl) {
       console.log("[JobMatcher] SPA navigation detected:", window.location.href);
       lastUrl = window.location.href;

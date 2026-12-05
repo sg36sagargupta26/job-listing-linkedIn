@@ -58,12 +58,47 @@ ${jobDescription}`;
 
   const data = await response.json();
   const content = data.choices?.[0]?.message?.content || "";
-  
-  // Parse JSON from response (handle possible markdown wrapping)
-  const jsonMatch = content.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) throw new Error("Failed to parse AI response");
-  
-  return JSON.parse(jsonMatch[0]);
+
+  return extractJson(content);
+}
+
+// ── Robust JSON extraction from AI output ─────────────────
+function extractJson(content) {
+  if (!content) throw new Error("Empty AI response");
+
+  // 1. Strip markdown code fences: ```json ... ``` or ``` ... ```
+  let text = content
+    .replace(/```(?:json)?\s*/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  // 2. Find the outermost JSON object using balanced braces
+  const start = text.indexOf("{");
+  if (start === -1) throw new Error("No JSON object found in AI response");
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) { escaped = false; }
+      else if (ch === "\\") { escaped = true; }
+      else if (ch === '"') { inString = false; }
+      continue;
+    }
+    if (ch === '"') { inString = true; }
+    else if (ch === "{") { depth++; }
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        const candidate = text.slice(start, i + 1);
+        return JSON.parse(candidate);
+      }
+    }
+  }
+
+  throw new Error("Unbalanced JSON in AI response");
 }
 
 // ── Google Sheets via Apps Script ──────────────────────────
