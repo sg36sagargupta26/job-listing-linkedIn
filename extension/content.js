@@ -334,14 +334,24 @@ Summary: ${cv.summary}`.trim();
       btn.addEventListener("click", async (e) => {
         e.preventDefault();
         e.stopPropagation();
+
+        // Fresh state for each new analysis
         activeInstaCard = card;
+        analysisResult = null;
+        isAnalyzing = false;
+        isSaving = false;
+
+        // Capture the current modal text so we can detect when the NEW job
+        // description actually loads (Instahyre reuses one modal for all cards).
+        const oldJd = document.querySelector("#job-description, #job-description .entries");
+        const oldText = oldJd ? oldJd.textContent.trim() : "";
 
         // Open the job modal (click the "View job" anchor/button)
         const viewBtn = card.querySelector(".btn-interested, a#employer-profile-opportunity");
         if (viewBtn) viewBtn.click();
 
-        // Wait for the modal + full job description to render
-        const desc = await waitForInstaDescription(6000);
+        // Wait for the modal + full job description to render (and actually change)
+        const desc = await waitForInstaDescription(6000, oldText);
 
         // Show the panel & run analysis
         const root = document.getElementById("jm-overlay-root");
@@ -362,18 +372,21 @@ Summary: ${cv.summary}`.trim();
     });
   }
 
-  function waitForInstaDescription(timeoutMs) {
+  function waitForInstaDescription(timeoutMs, oldText) {
     return new Promise((resolve) => {
       const start = Date.now();
       const timer = setInterval(() => {
         const jd = document.querySelector("#job-description, #job-description .entries");
         const text = jd ? jd.textContent.trim() : "";
-        if (text.length > 100) {
+        // Only accept the text once it's loaded AND differs from the previous
+        // job's description (so a stale modal isn't mistaken for fresh data).
+        const changed = !oldText || text !== oldText;
+        if (text.length > 100 && changed) {
           clearInterval(timer);
           resolve(text);
         } else if (Date.now() - start > timeoutMs) {
           clearInterval(timer);
-          resolve("");
+          resolve(text.length > 100 ? text : "");
         }
       }, 250);
     });
@@ -653,11 +666,25 @@ Summary: ${cv.summary}`.trim();
 
       btn.textContent = "✅ Saved!";
       setTimeout(() => {
-        // Close panel, show button again
+        // Close panel
         refs.panel.style.display = "none";
-        refs.floatingBtn.style.display = "flex";
         btn.textContent = "📊 Save to Sheet";
         btn.disabled = false;
+
+        if (getSite() === "instahyre") {
+          // Instahyre is a single SPA: also close the job modal and reset
+          // state so the next click starts completely fresh.
+          const closeModal = document.querySelector(".application-modal-close, .back-button-modal-close, [ng-click*='closeApplyModal']");
+          if (closeModal) closeModal.click();
+          activeInstaCard = null;
+          analysisResult = null;
+          isAnalyzing = false;
+          isSaving = false;
+          refs.floatingBtn.style.display = "none";
+        } else {
+          // LinkedIn/Naukri: show the floating button again
+          refs.floatingBtn.style.display = "flex";
+        }
       }, 1000);
     } catch (err) {
       btn.textContent = "❌ Failed — Retry";
