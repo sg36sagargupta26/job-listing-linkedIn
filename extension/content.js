@@ -686,8 +686,12 @@ Summary: ${cv.summary}`.trim();
         btn.disabled = false;
       }, 1500);
     } catch (err) {
+      console.error("[JobMatcher] Save failed:", err.message);
       btn.textContent = "❌ Failed — Retry";
       btn.disabled = false;
+      // Show the real error so it's not a mystery
+      refs.errorText.textContent = err.message || "Unknown error";
+      showView(refs, "error");
       setTimeout(() => { btn.textContent = "📊 Save to Sheet"; }, 2500);
     } finally {
       isSaving = false;
